@@ -145,3 +145,20 @@ fn an_empty_entry_inside_its_predecessor_is_an_error() {
     dir.add_function(0x1080, 0x1080, 0x2100);
     assert!(dir.validate().is_err());
 }
+
+/// .NET 11 `ReadyToRun` images append a 4-byte `0xFFFF_FFFF` sentinel inside the declared exception
+/// directory size (`12 * N + 4`). Before the fix, `parse` refused any size that was not a
+/// multiple of 12.
+#[test]
+fn trailing_partial_bytes_are_ignored() {
+    let mut bytes = two_function_table();
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    let parsed = parse_table(&bytes).expect("trailing sentinel bytes must not fail parse");
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed.functions[0].begin_address, 0x1000);
+    assert_eq!(parsed.functions[1].begin_address, 0x1200);
+
+    let short = ExceptionDirectory::parse(0x1000, 4, |_, _| None)
+        .expect("a table shorter than one record is empty");
+    assert!(short.is_empty());
+}

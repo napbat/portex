@@ -48,3 +48,35 @@ fn serialization_requires_ascending_records() {
     directory.functions[1].begin_address = 0x1000;
     assert!(directory.try_to_bytes().is_err());
 }
+
+/// Before the fix, `parse` refused a directory size that was not a multiple of 8 (such as a
+/// trailing 4-byte `ReadyToRun` sentinel).
+#[test]
+fn trailing_partial_bytes_are_ignored() {
+    let mut bytes = Vec::new();
+    for (begin_address, unwind_data) in [(0x1000_u32, 1_u32), (0x2000, 1)] {
+        bytes.extend_from_slice(
+            &PackedRuntimeFunction {
+                begin_address,
+                unwind_data,
+            }
+            .to_bytes(),
+        );
+    }
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    let size = u32::try_from(bytes.len()).unwrap();
+    let parsed = PackedExceptionDirectory::parse(0, size, |rva, len| {
+        let start = usize::try_from(rva).ok()?;
+        bytes
+            .get(start..start.checked_add(len)?)
+            .map(<[u8]>::to_vec)
+    })
+    .expect("trailing partial bytes must not fail parse");
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed.functions[0].begin_address, 0x1000);
+    assert_eq!(parsed.functions[1].begin_address, 0x2000);
+
+    let short = PackedExceptionDirectory::parse(0x1000, 4, |_, _| None)
+        .expect("a table shorter than one record is empty");
+    assert!(short.is_empty());
+}

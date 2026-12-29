@@ -48,6 +48,9 @@ impl RuntimeFunction {
     /// Size of one x64 `RUNTIME_FUNCTION` record in bytes.
     pub const SIZE: usize = size_of::<ImageRuntimeFunctionEntry>();
 
+    /// Size of one x64 `RUNTIME_FUNCTION` record in bytes, as `u32`.
+    const SIZE_U32: u32 = crate::parse_utils::size_u32(Self::SIZE);
+
     /// Parse an entry from little-endian bytes.
     ///
     /// # Errors
@@ -114,30 +117,27 @@ impl ExceptionDirectory {
     ///
     /// `pdata_rva` is the RVA of the table. `read_at_rva` reads bytes at an RVA.
     ///
-    /// The function calls `read_at_rva` one time for the complete table. For this call, `len`
-    /// can be as large as `pdata_size`. The callback must return at least `len` bytes. Extra
-    /// bytes are ignored.
+    /// Read `pdata_size / 12` complete records and ignore trailing bytes shorter than one record.
+    /// Windows (`RtlLookupFunctionEntry`) and `dumpbin` use this floor count. .NET 11 `ReadyToRun`
+    /// images append a 4-byte `0xFFFF_FFFF` sentinel inside `pdata_size`.
+    ///
+    /// The function calls `read_at_rva` one time for the complete table when at least one record
+    /// fits in `pdata_size`. For this call, `len` is `pdata_size / 12 * 12`. The callback must
+    /// return at least `len` bytes. Extra bytes are ignored.
     ///
     /// # Errors
     /// Returns an error in these conditions:
-    /// - `pdata_size` is not a multiple of the record size.
     /// - The table cannot be read.
     /// - The entries fail [`Self::validate`].
     pub fn parse<F>(pdata_rva: u32, pdata_size: u32, read_at_rva: F) -> Result<Self>
     where
         F: Fn(u32, usize) -> Option<Vec<u8>>,
     {
-        if !(pdata_size as usize).is_multiple_of(RuntimeFunction::SIZE) {
-            return Err(Error::invalid_data_directory(format!(
-                "x64 exception directory size {} is not a multiple of {}",
-                pdata_size,
-                RuntimeFunction::SIZE
-            )));
-        }
+        let table_size = pdata_size / RuntimeFunction::SIZE_U32 * RuntimeFunction::SIZE_U32;
         let table = crate::parse_utils::read_record_table(
             &read_at_rva,
             pdata_rva,
-            pdata_size,
+            table_size,
             RuntimeFunction::SIZE,
             "exception table",
         )?;

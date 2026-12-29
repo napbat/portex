@@ -43,6 +43,9 @@ impl PackedRuntimeFunction {
     /// Size of one ARM/ARM64 `.pdata` record in bytes.
     pub const SIZE: usize = size_of::<ImageArm64RuntimeFunctionEntry>();
 
+    /// Size of one ARM/ARM64 `.pdata` record in bytes, as `u32`.
+    const SIZE_U32: u32 = crate::parse_utils::size_u32(Self::SIZE);
+
     /// Parse a record from little-endian bytes.
     ///
     /// # Errors
@@ -133,28 +136,25 @@ pub struct PackedExceptionDirectory {
 impl PackedExceptionDirectory {
     /// Parse an ARM-family `.pdata` table.
     ///
-    /// The function calls `read_at_rva` one time for the complete table. For this call, `len`
-    /// can be as large as `pdata_size`. The callback must return at least `len` bytes. Extra
-    /// bytes are ignored.
+    /// Read `pdata_size / 8` complete records and ignore trailing bytes shorter than one record.
+    /// Windows (`RtlLookupFunctionEntry`) uses this floor count.
+    ///
+    /// The function calls `read_at_rva` one time for the complete table when at least one record
+    /// fits in `pdata_size`. For this call, `len` is `pdata_size / 8 * 8`. The callback must
+    /// return at least `len` bytes. Extra bytes are ignored.
     ///
     /// # Errors
-    /// Returns an error if `pdata_size` is not a multiple of the record size
-    /// or the table cannot be read.
+    /// Returns an error if the table cannot be read.
     pub fn parse<F>(pdata_rva: u32, pdata_size: u32, read_at_rva: F) -> Result<Self>
     where
         F: Fn(u32, usize) -> Option<Vec<u8>>,
     {
-        if !(pdata_size as usize).is_multiple_of(PackedRuntimeFunction::SIZE) {
-            return Err(Error::invalid_data_directory(format!(
-                "ARM exception directory size {} is not a multiple of {}",
-                pdata_size,
-                PackedRuntimeFunction::SIZE
-            )));
-        }
+        let table_size =
+            pdata_size / PackedRuntimeFunction::SIZE_U32 * PackedRuntimeFunction::SIZE_U32;
         let table = crate::parse_utils::read_record_table(
             &read_at_rva,
             pdata_rva,
-            pdata_size,
+            table_size,
             PackedRuntimeFunction::SIZE,
             "exception table",
         )?;
